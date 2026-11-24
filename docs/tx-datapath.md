@@ -13,6 +13,7 @@ grs-uplink                   SLP + HMAC -> NGHam -> GMSK 240 kS/s; freq = 145,9 
     │ REQ :5559 [header JSON, IQ cf32_le]           grava mission_control.uplink_transmissions
 grs-iq-rx (VHF)              profile rx: o USRP N210 (TX pelo mesmo rádio, BURST_ACK)
                              profile rxsim: o grs-sdr-sim, satélite simulado
+                             profile bancada: gateway -> Pi + Si4463 ))) Bluepill (satélite de bancada)
     │ (no ar) ... resposta do satélite: 0x02 pela VHF, 0x13 pela UHF
 cadeia RX de cada rádio      demod -> syncword -> archiver -> grs-telemetry-decoder
     │ decoded_frames, fs2_ping_answer, fs2_tc_feedback
@@ -26,11 +27,13 @@ TC Scheduler · tc_lifecycle  casa a resposta com a transmissão -> confirmed / 
 | `5593` | `grs-uplink` (REP, 172.30.0.40) | `{"op": "transmit", "telecommand_id": N}` → `{ok, transmission_id, status, detail, tc_pkt_id, expected_response_pkt_id, tx_freq_hz, doppler_hz}`; `{"op": "health"}` |
 | `5559` | rádio VHF (REP, alias `grs-iq-rx`) | o contrato de TX, abaixo |
 | `5567` | `grs-sdr-sim` VHF (PUB) | só no simulador: `[b"uhf", quadro NGHam]`, as respostas que descem pela UHF |
+| `5575` / `5576` | `grs-bancada-gw` / `-uhf` (PUB, no host) | só no profile `bancada`: o `tune` de cada sintetizador, que o Pi assina |
 
 ## O contrato da :5559
 
-O **mesmo** no `grs-iq-rx/usrp` (o N210) e no `grs-sdr-sim` (o satélite simulado).
-O `grs-uplink` não sabe qual dos dois está do outro lado.
+O **mesmo** no `grs-iq-rx/usrp` (o N210), no `grs-sdr-sim` (o satélite simulado) e no
+gateway da bancada (`grs-bancada-gw`, que repassa ao Pi). O `grs-uplink` não sabe qual
+está do outro lado.
 
 **Pedido:** multipart `[header, iq]`.
 
@@ -112,6 +115,25 @@ Para exercitar os outros desfechos, use o painel do sim:
 **Ponta a ponta sem Docker:** `tests/test_uplink_loop_offline_e2e.py`. O TC sobe pelo
 `grs-uplink`, chega ao satélite simulado por ZMQ, a resposta desce pelo
 `GRSDemodulator` real, e o casamento do `tc_lifecycle` a reconhece.
+
+## Testar na bancada RF (profile `bancada`)
+
+O rádio é o Raspberry Pi com o Si4463 (`BANCADA_PI_HOST`), e o satélite é a Bluepill
+(`azure-devops/task-bancada-e1-estacao.md`). Os passos são os do simulador, com
+`--profile bancada`. A sessão também precisa de `"allow_no_doppler": true`, porque o
+Doppler na bancada é a task seguinte.
+
+- **O `ack`** só sai depois de o Si4463 transmitir, com os horários **do Pi**. Eles vão
+  para `uplink_transmissions`. O `detail` diz quantos bits o receptor de uplink do Pi
+  corrigiu: vai ao ar o quadro recodificado, não o que chegou.
+- **Pi fora do ar:** o gateway responde `error` na hora ("Pi da bancada sem IQ há N s"),
+  e o TC fica na fila.
+- **Injeção de falha:** pelo console serial da Bluepill (`fail_next`, `drop_next`). Com
+  o rádio falso no Pi (`python -m sdr_sim.bench_radio_stub`), pela op `sat` da API dele.
+- **Painel:** no Pi, `http://<BANCADA_PI_HOST>:8090` (VHF) e `:8093` (UHF), cartão
+  "Rádio da bancada".
+
+Ver `docs/rx-datapath.md`, "Profile `bancada`", para o desenho e as medidas.
 
 ## O que não está coberto
 

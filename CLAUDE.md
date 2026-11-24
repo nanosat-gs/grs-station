@@ -91,6 +91,8 @@ fora de toda branch do origin. Não edite o `repos.lock` à mão.
 | Station Manager — repasse do espectro (XPUB `fft.*`) | 5583 (rede interna) |
 | Painel do receptor USRP VHF / UHF (profile `rx`, só 127.0.0.1) | 8091 / 8092 |
 | Painel do SDR Sim VHF / UHF (profile `rxsim`, só 127.0.0.1) | 8090 / 8093 |
+| Bancada RF (profile `bancada`): `tune` republicado para o Pi, VHF / UHF | 5575 / 5576 |
+| Bancada RF: painel do simulador no Pi, VHF / UHF | `<BANCADA_PI_HOST>`:8090 / 8093 |
 
 Links, credenciais de desenvolvimento e endpoints em `docs/acessos.md`. A
 confusão mais comum é abrir a 4533 (rotctld, protocolo hamlib) esperando o
@@ -229,7 +231,8 @@ porque sem isso um comando ficava em `queued` para sempre. Só passagem
   imagem, use `docker run` direto (fora da rede, ou com `--network` sem IP).
 - **Uma fonte de IQ por vez em cada cadeia: `rx` (USRP N210), `rtlsdr`
   (dongle, só VHF), `rtltcp` (o dongle via `rtl_tcp` no host, só VHF),
-  `rxsim` (simulador), `replay` (captura).** Todas seguem o `tune`, menos o
+  `rxsim` (simulador), `bancada` (gateways para o Pi da bancada RF),
+  `replay` (captura).** Todas seguem o `tune`, menos o
   replay. As fontes de
   uma cadeia respondem pelo mesmo nome (`grs-iq-rx`, `grs-iq-rx-uhf`) e
   dividem o MESMO IP fixo: subir duas juntas agora falha com "Address already
@@ -291,6 +294,18 @@ porque sem isso um comando ficava em `queued` para sempre. Só passagem
   demodulador. O que ainda não se sabe é o erro real do oscilador do FS-2
   (±10 ppm declarados): medir nas primeiras passagens e corrigir o downlink
   com o "Aplicar" do painel.
+- **Profile `bancada`: o rádio é um Raspberry Pi na rede do laboratório.** O
+  Pi roda o `grs-sdr-sim` em modo bancada ao lado do Si4463, e aqui ficam só
+  os gateways (`grs-bancada-gw`, `-uhf`), com o nome e o IP do rádio. Sem
+  `BANCADA_PI_HOST` no `.env`, o gateway sai dizendo isso. Com o Pi fora, a
+  :5559 responde `error` na hora e o resto da estação segue. Ver
+  `docs/rx-datapath.md`, "Profile `bancada`".
+- **Relógios: o Pi carimba as rajadas, o PC carimba o resto.** Confira os dois
+  contra o NTP antes de um teste de uplink. Em 24/11/2026, o Windows estava
+  ~1,1 s atrás, e a VM do Docker Desktop andava ~4 % devagar com
+  `clocksource=tsc`, corrigida aos saltos. A correção é
+  `kernelCommandLine = clocksource=hyperv_clocksource_tsc_page` no
+  `%USERPROFILE%\.wslconfig`.
 - **A :5555 colide com o `grs-modulator`** (uplink, tópico `tx_data`). Subir
   RX e TX na mesma estação exige realocar uma das pontas.
 - **O card do satélite no painel atrasa até ~45 s.** Ele lê

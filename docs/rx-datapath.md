@@ -544,6 +544,7 @@ então nunca sobem juntas e o resto do cano não sabe qual está ali:
 | `rtlsdr` | `grs-iq-rx` — o receptor em C do plano original, só VHF, segue `tune` | quem tiver um dongle num host Linux |
 | `rtltcp` | `grs-iq-rx-rtltcp` — o mesmo dongle servido pelo `rtl_tcp` no host, só VHF, segue `tune` | dongle em Docker Desktop (Windows), que não passa USB |
 | `rxsim` | `grs-sdr-sim` e `grs-sdr-sim-uhf` — painéis em `localhost:8090` e `:8093` | sem hardware |
+| `bancada` | `grs-bancada-gw` e `grs-bancada-gw-uhf` — gateways para o Raspberry Pi da bancada RF (`BANCADA_PI_HOST`); painéis no Pi, `:8090` e `:8093` | bancada RF, etapa 1: Si4463 na estação, Bluepill no satélite |
 | `replay` | `grs-iq-replay` — uma captura, sob demanda | regressão offline |
 
 ```powershell
@@ -556,6 +557,40 @@ docker compose run --rm --use-aliases grs-iq-replay replay /app/captures/<nome> 
 O receptor USRP fica **de pé sem o rádio** e mostra no painel por que não
 conectou. O receptor em C, sem dongle, sai com `EXIT_FAILURE` — e em Docker
 Desktop no Windows não há passagem de USB para a VM.
+
+### Profile `bancada`: o Pi como rádio de rede
+
+Na etapa 1 da bancada RF, o rádio da estação é um Raspberry Pi com um Si4463
+(`azure-devops/task-bancada-e1-estacao.md`). O Si4463 transmite e recebe
+bytes, não IQ; quem converte é o próprio `grs-sdr-sim`, rodando **no Pi** em
+modo bancada (README do `grs-sdr-sim`, "Modo bancada"). Na estação ficam só
+dois gateways, com o nome e o IP fixo do rádio:
+
+```
+                 estação (Docker)                        │          Raspberry Pi
+grs-uplink ─:5559─▶ grs-bancada-gw (grs-iq-rx, .20) ─────▶│ :5559  sdr_sim VHF ─┐
+demod VHF  ◀─:5556─        "                     ◀─IQ─────│ :5556               ├─ serviço do rádio ─ Si4463
+sintetizador ─:5557─▶      "  ─tune host :5575──────────▶ │                     │
+demod UHF  ◀─:5556─ grs-bancada-gw-uhf (grs-iq-rx-uhf) ◀──│ :5566  sdr_sim UHF ─┘
+sintetizador UHF ─▶        "  ─tune host :5576──────────▶ │
+```
+
+- O gateway só repassa: o IQ com `zmq` direto, a `:5559` com prazo (duração
+  da rajada + 7 s, menor que o `UPLINK_RADIO_TIMEOUT_S` do `grs-uplink`), e
+  o `tune` numa porta do host, porque o sintetizador só publica na rede interna.
+- **Pi fora do ar:** sem IQ do Pi há mais de 3 s, a `:5559` responde `error`
+  na hora, com o motivo, e o TC volta à fila. O resto da estação segue de pé,
+  e o gateway volta sozinho quando o IQ volta.
+- **Medido em 24/11/2026**, com o rádio falso (`bench_radio_stub`) no Pi:
+  - o beacon e o `0x10` chegaram ao banco a cada 20 s, com o `0x10` decodificado;
+  - um Ping pela `:5559` deu `ack` em 0,46 s e o `ping_answer` no banco;
+  - um Activate deu o `tc_feedback` pela UHF;
+  - com o Pi parado, `error` em 0 s, e os 22 containers continuaram de pé.
+- **Antes, confira os relógios.** O `uplink_transmissions` grava os horários
+  do Pi, e o resto da estação usa o do PC. O Windows estava ~1,1 s atrás do
+  NTP, e a VM do Docker Desktop andava ~4 % devagar com `clocksource=tsc`.
+  A correção é `kernelCommandLine = clocksource=hyperv_clocksource_tsc_page`
+  no `%USERPROFILE%\.wslconfig` e o Windows sincronizado por NTP.
 
 **Por que o replay é um serviço à parte, e não o gravador publicando:** o
 demodulador assina um nome só. Assinar dois (fonte + gravador) foi medido: com

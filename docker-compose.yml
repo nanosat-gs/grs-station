@@ -428,7 +428,7 @@ services:
     container_name: spacelab-grs-demodulator
     # Em todos os profiles de recepção: o demodulador é o mesmo, qualquer que
     # seja a fonte de IQ.
-    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim"]
+    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim", "bancada"]
     ports:
       - "5555:5555"   # ZMQ PUB — bits. Ver a colisão de porta em docs/rx-datapath.md
     environment:
@@ -460,7 +460,7 @@ services:
       context: ./repos/grs-syncword-detector
       dockerfile: ../../docker/grs-syncword-detector.Dockerfile
     container_name: spacelab-grs-syncword-detector
-    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim"]
+    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim", "bancada"]
     ports:
       - "5558:5558"   # ZMQ PUB — raw packets. É daqui que a fatia de decode se serve
     environment:
@@ -506,7 +506,7 @@ services:
       context: ./repos/grs-frequency-synthesizer
       dockerfile: ../../docker/grs-frequency-synthesizer.Dockerfile
     container_name: spacelab-grs-frequency-synthesizer
-    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim"]
+    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim", "bancada"]
     command:
       - python
       - frequency_synthesizer.py
@@ -533,7 +533,7 @@ services:
   grs-fft:
     build: ./repos/grs-fft
     container_name: spacelab-grs-fft
-    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim"]
+    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim", "bancada"]
     command:
       - python
       - -m
@@ -554,7 +554,7 @@ services:
   grs-fft-uhf:
     build: ./repos/grs-fft
     container_name: spacelab-grs-fft-uhf
-    profiles: ["rx", "rxsim"]
+    profiles: ["rx", "rxsim", "bancada"]
     command:
       - python
       - -m
@@ -664,7 +664,7 @@ services:
   grs-iq-recorder:
     build: ./repos/grs-iq-recorder
     container_name: spacelab-grs-iq-recorder
-    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim"]
+    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim", "bancada"]
     environment:
       RECORDER_PROFILE: ${RECORDER_PROFILE:-grs-rx-fs2}
       # Conecta na fonte de IQ ao vivo, seja ela qual for (todas respondem
@@ -707,7 +707,7 @@ services:
   grs-packet-archiver:
     build: ./repos/grs-iq-recorder
     container_name: spacelab-grs-packet-archiver
-    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim"]
+    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim", "bancada"]
     command: ["python", "-m", "iq_recorder.main", "archive-packets"]
     environment:
       RECORDER_PROFILE: ${RECORDER_PROFILE:-grs-rx-fs2}
@@ -803,12 +803,76 @@ services:
         aliases:
           - grs-iq-rx-uhf
 
+  # BANCADA RF (etapa 1) — profile `bancada`, no lugar do `rxsim`.
+  #
+  # O rádio da estação é um Raspberry Pi com um Si4463 (BANCADA_PI_HOST), que
+  # roda o grs-sdr-sim em modo bancada: demodula o TC, o Si4463 transmite, e o
+  # que ele recebe vira IQ. O satélite é uma Bluepill com outro Si4463. Ver
+  # docs/rx-datapath.md, "Profiles", e repos/grs-sdr-sim/README.md.
+  #
+  # Aqui ficam só os GATEWAYS: um por cadeia, com o nome e o IP fixo do rádio
+  # (como o simulador e o USRP), repassando ao Pi sem processar nada:
+  #   IQ:     Pi:5556 (VHF) / Pi:5566 (UHF) -> :5556 da cadeia
+  #   TX:     :5559 -> Pi:5559, com prazo (só VHF: o TC sobe pela VHF)
+  #   tune:   sintetizador -> porta do host (5575 VHF / 5576 UHF), que o Pi assina
+  # Sem IQ do Pi há mais de 3 s, a :5559 responde `error` na hora, com o motivo.
+  #
+  #   docker compose --profile bancada up -d --build
+  grs-bancada-gw:
+    build: ./repos/grs-sdr-sim
+    container_name: spacelab-grs-bancada-gw
+    profiles: ["bancada"]
+    command:
+      - python
+      - -m
+      - sdr_sim.gateway
+      - --iq-source=tcp://${BANCADA_PI_HOST:-}:5556
+      - --iq-bind=tcp://*:5556
+      - --tx-target=tcp://${BANCADA_PI_HOST:-}:5559
+      - --tx-bind=tcp://*:5559
+      - --tune-source=tcp://grs-frequency-synthesizer:5557
+      - --tune-bind=tcp://*:5575
+    ports:
+      - "5556:5556"
+      # O Pi assina o tune aqui (o sintetizador só publica na rede interna).
+      - "5575:5575"
+    restart: unless-stopped
+    networks:
+      spacelab-network:
+        # O nome e o IP do rádio VHF: demodulador, FFT, gravador e grs-uplink
+        # não sabem que do outro lado há um gateway.
+        ipv4_address: 172.30.0.20
+        aliases:
+          - grs-iq-rx
+
+  grs-bancada-gw-uhf:
+    build: ./repos/grs-sdr-sim
+    container_name: spacelab-grs-bancada-gw-uhf
+    profiles: ["bancada"]
+    command:
+      - python
+      - -m
+      - sdr_sim.gateway
+      - --iq-source=tcp://${BANCADA_PI_HOST:-}:5566
+      - --iq-bind=tcp://*:5556
+      - --tune-source=tcp://grs-frequency-synthesizer-uhf:5557
+      - --tune-bind=tcp://*:5576
+    ports:
+      - "5566:5556"
+      - "5576:5576"
+    restart: unless-stopped
+    networks:
+      spacelab-network:
+        ipv4_address: 172.30.0.30
+        aliases:
+          - grs-iq-rx-uhf
+
   grs-frequency-synthesizer-uhf:
     build:
       context: ./repos/grs-frequency-synthesizer
       dockerfile: ../../docker/grs-frequency-synthesizer.Dockerfile
     container_name: spacelab-grs-frequency-synthesizer-uhf
-    profiles: ["rx", "rxsim"]
+    profiles: ["rx", "rxsim", "bancada"]
     command:
       - python
       - frequency_synthesizer.py
@@ -825,7 +889,7 @@ services:
       context: ./repos/grs-demodulator
       dockerfile: ../../docker/grs-demodulator.Dockerfile
     container_name: spacelab-grs-demodulator-uhf
-    profiles: ["rx", "rxsim"]
+    profiles: ["rx", "rxsim", "bancada"]
     ports:
       - "5565:5555"
     environment:
@@ -845,7 +909,7 @@ services:
       context: ./repos/grs-syncword-detector
       dockerfile: ../../docker/grs-syncword-detector.Dockerfile
     container_name: spacelab-grs-syncword-detector-uhf
-    profiles: ["rx", "rxsim"]
+    profiles: ["rx", "rxsim", "bancada"]
     ports:
       - "5568:5558"
     environment:
@@ -865,7 +929,7 @@ services:
   grs-packet-archiver-uhf:
     build: ./repos/grs-iq-recorder
     container_name: spacelab-grs-packet-archiver-uhf
-    profiles: ["rx", "rxsim"]
+    profiles: ["rx", "rxsim", "bancada"]
     command: ["python", "-m", "iq_recorder.main", "archive-packets"]
     environment:
       RECORDER_PROFILE: ${RECORDER_PROFILE:-grs-rx-fs2}
@@ -900,7 +964,7 @@ services:
   grs-telemetry-decoder:
     build: ./repos/grs-telemetry-decoder
     container_name: spacelab-grs-telemetry-decoder
-    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim"]
+    profiles: ["rx", "rtlsdr", "rtltcp", "rxsim", "bancada"]
     ports:
       - "127.0.0.1:5592:5592"   # API de leitura
     environment:
@@ -927,7 +991,7 @@ services:
   grs-uplink:
     build: ./repos/grs-uplink
     container_name: spacelab-grs-uplink
-    profiles: ["rx", "rxsim"]
+    profiles: ["rx", "rxsim", "bancada"]
     environment:
       PG_DATABASE_URL: postgresql+psycopg2://${DB_USER:-admin}:${DB_PASSWORD:-admin}@postgres:5432/${DB_NAME:-tc_generator}
       # O indicativo da estação: vai em todo TC e volta em toda resposta.

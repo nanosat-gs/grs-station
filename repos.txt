@@ -76,7 +76,10 @@ grs-iq-recorder       https://github.com/nanosat-gs/grs-iq-recorder.git       ma
 # SDR virtual: substituto direto do grs-iq-rx, mesmo envelope e mesma porta.
 # Fica no profile `rxsim`, e é o que permite exercitar o caminho de recepção
 # inteiro — inclusive a sintonia — sem dongle e sem passagem de satélite.
-grs-sdr-sim           https://github.com/nanosat-gs/grs-sdr-sim.git           main
+# Na branch test/bancada-rf do grs-station, pina a test/bancada-rf dele: é lá
+# que estão o modo bancada e o gateway do profile `bancada`. Voltar para `main`
+# quando a bancada for integrada.
+grs-sdr-sim           https://github.com/nanosat-gs/grs-sdr-sim.git           test/bancada-rf
 
 # Bloco FFT ("FFT x3" no diagrama), um por rádio: espectro e medida do desvio
 # do sinal, que o Station Manager integra no ajuste fino da sintonia.
