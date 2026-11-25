@@ -103,6 +103,8 @@ Observar o fluxo:
 docker compose exec tc-scheduler python -m tc_scheduler.monitor --watch
 docker compose exec tc-scheduler python tools/station_demo.py prepare --code SAT-001 --norad-id 44885
 docker compose exec tc-scheduler python tools/station_demo.py simulate-pass --code SAT-001
+# A próxima passagem real, começando agora; o FS-2 da bancada usa uma órbita emprestada:
+docker compose exec tc-scheduler python tools/station_demo.py simulate-pass --code FS-2 --proxima
 ```
 
 Testes: `test-all.ps1` roda a suíte de cada repo mais os três e2e daqui — o do rotor, o do **caminho de recepção** contra IQ sintético, e o do caminho de recepção contra **sinal real do FloripaSat-1** gravado do ar. Os dois últimos rodam em processo, sem Docker; ver `tests/fixtures/README.md`.
@@ -300,6 +302,14 @@ porque sem isso um comando ficava em `queued` para sempre. Só passagem
   `BANCADA_PI_HOST` no `.env`, o gateway sai dizendo isso. Com o Pi fora, a
   :5559 responde `error` na hora e o resto da estação segue. Ver
   `docs/rx-datapath.md`, "Profile `bancada`".
+- **Passagem simulada na bancada: a estação corrige um Doppler que o FS-2
+  parado ainda não tem.** O `simulate-pass --proxima` faz uma passagem de
+  verdade, com rotor, Doppler e `tune`, mas o simulador do Pi só vai aplicar o
+  Doppler na task seguinte (o TLE já está em `GET /api/simulated-pass`). Até
+  lá, a recepção da bancada sai do centro durante a passagem. Depois do LOS o
+  sintetizador fica no último `tune`. Um satélite com downlink nas
+  frequências do FS-2 (a ISS-TEST) ressintoniza a bancada a cada passagem
+  real: desligue a recepção dele enquanto a bancada estiver em uso.
 - **Relógios: o Pi carimba as rajadas, o PC carimba o resto.** Confira os dois
   contra o NTP antes de um teste de uplink. Em 24/11/2026, o Windows estava
   ~1,1 s atrás, e a VM do Docker Desktop andava ~4 % devagar com

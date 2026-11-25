@@ -132,6 +132,12 @@ Doppler na bancada é a task seguinte.
   o rádio falso no Pi (`python -m sdr_sim.bench_radio_stub`), pela op `sat` da API dele.
 - **Painel:** no Pi, `http://<BANCADA_PI_HOST>:8090` (VHF) e `:8093` (UHF), cartão
   "Rádio da bancada".
+- **Com uma passagem, em vez da sessão manual:**
+  `docker compose exec tc-scheduler python tools/station_demo.py simulate-pass --code FS-2 --proxima`.
+  É a próxima passagem real de uma órbita emprestada, começando agora. O uplink
+  sai corrigido pelo Doppler dela, sem `allow_no_doppler`. O FS-2 da bancada
+  ainda não aplica esse Doppler; o TLE da passagem fica em
+  `GET /api/simulated-pass` para isso.
 
 Ver `docs/rx-datapath.md`, "Profile `bancada`", para o desenho e as medidas.
 

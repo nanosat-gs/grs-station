@@ -15,7 +15,9 @@
 spacelab-tracking     https://github.com/nanosat-gs/spacelab-tracking.git      v0.1.0
 grs-station-manager   https://github.com/nanosat-gs/grs-station-manager.git    main
 grs-manager           https://github.com/nanosat-gs/grs-manager.git            main
-grs-tc-scheduler      https://github.com/nanosat-gs/grs-tc-scheduler.git       main
+# Na branch test/bancada-rf do grs-station, pina a test/bancada-rf dele: é lá
+# que está a passagem simulada (`station_demo.py simulate-pass --proxima`).
+grs-tc-scheduler      https://github.com/nanosat-gs/grs-tc-scheduler.git       test/bancada-rf
 
 # O TC Generator NÃO fica na org: é um fork de spacelab-ufsc/grs-tc-generator,
 # e movê-lo quebraria o fluxo de pull request para o upstream.
