@@ -368,6 +368,13 @@ preâmbulo de 32 bytes:
 | M&M (10 min) | 6 de 120 perdidos (5,0%) | 11 de 120 (9,2%) |
 | Gardner (20 min) | 0 de 240 | 0 de 240 |
 
+Depois, com o simulador do Pi remodulando com os 4 bytes do Si4463:
+
+| Demodulador | VHF | UHF |
+|---|---|---|
+| M&M (10 min) | 11 de 117 perdidos (9,4%) | 6 de 117 (5,1%) |
+| Gardner (10 min) | 0 de 120 | 0 de 120 |
+
 Contado pelos buracos no `bit_offset` do detector (um quadro por beacon, a
 `período × baud` bits do anterior), e não por horário: a 1200 baud o
 `received_at` chega 1,5 a 5,5 s depois do quadro (a janela de 2 s do
