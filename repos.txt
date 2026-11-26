@@ -57,7 +57,10 @@ grs-iq-rx             https://github.com/nanosat-gs/grs-iq-rx.git             st
 # `station` nasce de `fix/demod`, NÃO de `dev`. A `dev` não roda:
 # `from gmsk import GMSK` não resolve, e o laço desempacota dois valores de
 # uma função que devolve três.
-grs-demodulator       https://github.com/nanosat-gs/grs-demodulator.git       station
+# Na branch test/bancada-rf do grs-station, pina a test/bancada-rf dele: é lá
+# que está o Gardner no lugar do M&M (cego no preâmbulo; perdia 5 a 9% dos
+# quadros na bancada). Versão de bancada, não integrada à `station`.
+grs-demodulator       https://github.com/nanosat-gs/grs-demodulator.git       test/bancada-rf
 
 # `station` nasce de 01e3d04, NÃO da `main`. Na main o syncword.h e o
 # syncword.c declaram tipos diferentes para SyncWord: o arquivo não compila

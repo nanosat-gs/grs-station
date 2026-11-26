@@ -257,13 +257,25 @@ porque sem isso um comando ficava em `queued` para sempre. Só passagem
   Antes só `--opção valor` valia, e o compose usa a outra forma: frequência,
   taxa e ganho eram ignorados calados (100 MHz, 2,048 MS/s). Opção
   desconhecida agora é erro.
-- **Meça o demodulador com a fase de símbolo variando.** Um em cada quatro
-  pacotes saía corrompido porque o M&M recomeçava a cada janela e tinha o
-  ganho 50x fraco (corrigido no `grs-demodulator` 8b6282e). O defeito passava
-  despercebido porque os símbolos do `grs-sdr-sim` começam alinhados na
-  amostra 0. `tools/bancada_demod.py` atrasa o sinal (`--offset`) e confere
-  os 64 bytes de cada pacote; use-a antes e depois de qualquer mudança no DSP.
-  O `collect_packets.py` confere só 16 bytes e não pegava o erro.
+- **Meça o demodulador com a fase de símbolo variando, de rajada para
+  rajada, e com o preâmbulo de 4 bytes do FS-2.** Um em cada quatro pacotes
+  saía corrompido porque o M&M recomeçava a cada janela e tinha o ganho 50x
+  fraco (corrigido no `grs-demodulator` 8b6282e); depois, na bancada RF, a
+  estação ainda perdia 5 a 9% dos quadros porque o erro do M&M é zero no
+  preâmbulo `1010...`: ele só corrigia no syncword, e a rajada que chegava
+  fora da fase da anterior perdia bits do sync. Os dois passavam nos testes,
+  que tinham as rajadas todas na mesma fase e 32 bytes de preâmbulo. Na
+  branch `test/bancada-rf` o demodulador usa o Gardner
+  (`GRS_DEMOD_TIMING=mm` volta ao M&M). `tools/bancada_demod.py` usa por
+  padrão 4 bytes e fase aleatória e confere os 64 bytes de cada pacote; use-a
+  antes e depois de qualquer mudança no DSP (`--timing` compara os dois). O
+  `collect_packets.py` confere só 16 bytes e não pegava o erro. Ao vivo na
+  bancada, conte as perdas pelos buracos no `bit_offset` do `raw_packets`, não
+  por horário: a 1200 baud o `received_at` chega até ~5,5 s depois do quadro.
+- **Com o preâmbulo de 4 bytes, a tolerância a erro de sintonia é pequena:**
+  ~50 Hz a 1200 baud e ~300 Hz a 4800. O rastreador de desvio do demodulador
+  esquece quase tudo num silêncio de 0,5 s (o portão deixa passar ~75% do
+  ruído filtrado). Ver `docs/rx-datapath.md`.
 - **Rebuild depois de mexer num bloco de RF.** `docker compose --profile rx
   build <serviço>`. O `docker-compose.dev.yml` NÃO monta os três adotados
   (dois são C, e montar o Python esconderia o ref pinado), então uma edição

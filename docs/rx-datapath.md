@@ -353,6 +353,69 @@ desvio nenhuma remoção de DC resolve: o Doppler tem de ser corrigido pela
 sintonia (Station Manager → sintetizador → `tune`) — ver "Correção de
 Doppler, ponta a ponta".
 
+### Resolvido na bancada RF — o M&M era cego no preâmbulo
+
+Branch `test/bancada-rf` do `grs-demodulator` (versão de bancada, não
+integrada à `station`).
+
+Com o Si4463 do Pi como verdade (ele recebe tudo o que a Bluepill transmite),
+a estação perdia quadros nas duas cadeias. Não era transporte nem o Pi: era o
+sincronismo de tempo. A/B ao vivo em 26/11/2026, beacon a cada 5 s, mesmo
+preâmbulo de 32 bytes:
+
+| Demodulador | VHF | UHF |
+|---|---|---|
+| M&M (10 min) | 6 de 120 perdidos (5,0%) | 11 de 120 (9,2%) |
+| Gardner (20 min) | 0 de 240 | 0 de 240 |
+
+Contado pelos buracos no `bit_offset` do detector (um quadro por beacon, a
+`período × baud` bits do anterior), e não por horário: a 1200 baud o
+`received_at` chega 1,5 a 5,5 s depois do quadro (a janela de 2 s do
+demodulador mais a fatia de 258 bytes do detector), e casar por horário com
+folga curta inventa perdas no VHF.
+
+- O erro do Mueller & Müller compara alturas de símbolos vizinhos ponderadas
+  pelas decisões. Num preâmbulo `1010...` todos os picos têm a mesma altura,
+  em qualquer fase: **o erro é exatamente zero**. O laço só começava a
+  corrigir no syncword.
+- No silêncio entre rajadas o M&M segura a fase. Uma rajada que chega a uma
+  fração de símbolo da anterior (o intervalo entre quadros quase nunca é um
+  número inteiro de símbolos) perde bits isolados do sync, e o detector
+  (até 1 erro) descarta o quadro. O payload saía bom.
+- A `bancada_demod.py` não via porque o ciclo dela era um número inteiro de
+  símbolos (toda rajada na fase da anterior; o `--offset` só deslocava a
+  primeira) e o preâmbulo era de 32 bytes. **O FS-2 manda 4**, e com 4 o
+  M&M perde muito mais.
+
+A troca é o **Gardner** (`timing_sync/gardner.py`): usa a amostra entre dois
+símbolos, trava durante o preâmbulo, com o erro normalizado pelo próprio par
+de amostras e interpolação linear (sem ela, meio símbolo é um ponto fixo da
+grade de amostras, e a rajada que chegava ali atravessava o preâmbulo parada).
+`GRS_DEMOD_TIMING=mm` volta ao M&M sem rebuild, para comparar.
+
+Pacotes íntegros, `tools/bancada_demod.py`, SNR 20 dB:
+
+| Condição | M&M | Gardner |
+|---|---|---|
+| 4800 baud, preâmbulo 32 B, rajadas na mesma fase (a bancada antiga) | 89 de 89 | 89 de 89 |
+| 1200 baud, idem | 101 de 101 | 101 de 101 |
+| 4800 baud, preâmbulo 4 B, fase aleatória (o FS-2) | 84 de 96 | 96 de 96 |
+| 1200 baud, idem | 68 de 121 | 121 de 121 |
+
+- Com SNR baixo, o Gardner perde o mesmo que o M&M no melhor caso dele
+  (rajadas todas na mesma fase), até o SNR em que os dois falham.
+- Na gravação real do FloripaSat-1 (`tests/test_rx_real_signal.py`), o
+  Gardner acha todos os quadros que o M&M achava e mais um NGHam: 3 contra 2.
+- O modo bancada do `grs-sdr-sim` passou a remodular com os 4 bytes do Si4463
+  (era 32), para a bancada ver o preâmbulo do satélite.
+
+**Em aberto: o rastreador de desvio esquece no silêncio.** O portão dele
+(`DC_GATE`) deveria deixar o ruído de fora, mas o ruído sai estreito do
+passa-baixa e ~75% dele passa. Num silêncio de 0,5 s o rastreador perde
+quase todo o desvio aprendido e começa cada rajada com ~10% dele. Com 32
+bytes de preâmbulo dava tempo de reaprender antes do sync; com 4, não. Por
+isso a tolerância a erro de sintonia caiu (tabela em "Dois rádios", abaixo).
+
 ## A armadilha de taxa de amostragem
 
 O RTL-SDR aceita **225001–300000** e **900001–3200000** S/s. Fora disso o
@@ -413,6 +476,7 @@ tools/inject_bits.py        publica bits, para isolar o detector
 tools/tap_bits.py           lê a saída de bits do demodulador
 tools/collect_packets.py    assina os raw packets
 tools/bancada_demod.py      mede pacotes íntegros do demodulador, offline e determinístico
+                            (padrão: preâmbulo de 4 B e fase aleatória, como o FS-2)
 ```
 
 O build context é `repos/<bloco>`; só o Dockerfile é externo. Com os forks, o
@@ -457,12 +521,18 @@ Como funciona:
 - **Banco:** um arquivador por cadeia; `raw_packets.radio` diz de onde veio.
 
 Tolerância a erro de sintonia, medida na bancada (`tools/bancada_demod.py
---baud --residual`), 40 s de rajadas:
+--baud --residual`), 40 s de rajadas. Com o sinal do FS-2 (preâmbulo de 4
+bytes, fase aleatória) e o Gardner:
 
 | Taxa | SNR 20 dB | SNR 10 dB |
 |---|---|---|
-| 1200 baud (beacon) | íntegro até 300 Hz, cai a 400 | íntegro até 200 Hz, 67% a 300 |
-| 4800 baud (dados) | íntegro até 400 Hz, cai a 600 | íntegro até 300 Hz |
+| 1200 baud (beacon) | íntegro até 50 Hz, 82% a 100, nada a 200 | íntegro até 50 Hz, 51% a 100 |
+| 4800 baud (dados) | íntegro até 300 Hz, 72% a 400, nada a 600 | íntegro até 200 Hz, 97% a 300 |
+
+Medido antes, com preâmbulo de 32 bytes e rajadas na mesma fase: 1200 baud
+íntegro até 300 Hz e 4800 até 400. A diferença é o rastreador de desvio
+(ver "Resolvido na bancada RF — o M&M era cego no preâmbulo"); o M&M, nas
+condições do FS-2, é pior ainda (46% a 50 Hz em 1200 baud).
 
 O pior dente de serra, numa passagem a pino, é de ~59 Hz/s em VHF e ~176
 Hz/s em UHF; com o Doppler calculado para o meio do intervalo de 1 s, ±29 e

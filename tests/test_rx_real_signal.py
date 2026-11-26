@@ -1,6 +1,6 @@
 """O caminho de recepção contra sinal REAL do FloripaSat-1.
 
-    WAV (gqrx, Narrow FM) -> MM -> bits -> syncword NGHam -> size tag
+    WAV (gqrx, Narrow FM) -> Gardner -> bits -> syncword NGHam -> size tag
 
 A fixture é um recorte de 8 s de um beacon gravado do ar em 2019-12-20 pelo
 radioamador DK3WN. Ver `tests/fixtures/README.md` para a procedência.
@@ -25,6 +25,13 @@ Narrow FM já fez essa etapa. É exatamente onde o decodificador oficial do
 SpaceLab começa:
 
     digital.clock_recovery_mm_ff(samp_rate/baudrate, ...)   # 48000/1200 = 40
+
+## Gardner, e não mais o M&M
+
+A estação trocou o Mueller & Müller pelo Gardner (grs-demodulator, branch
+test/bancada-rf): o M&M é cego no preâmbulo alternado e perdia quadros de
+rajadas que chegavam fora da fase da anterior. Nesta gravação, o Gardner acha
+um quadro NGHam a mais que o M&M (3 contra 2), e todos os que o M&M achava.
 """
 
 from __future__ import annotations
@@ -35,6 +42,7 @@ import wave
 import numpy as np
 import pytest
 
+from grs_demodulator.timing_sync.gardner import Gardner
 from grs_demodulator.timing_sync.mm import MM
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "floripasat1-beacon-1200.wav"
@@ -65,11 +73,13 @@ NGHAM_SIZE_TAGS = (
     0b111011010010011100110100,
 )
 
-# Medido nesta fixture. Congelado de propósito: se qualquer um destes números
-# mudar, alguma coisa no DSP mudou junto.
-EXPECTED_BITS = 9600
-EXPECTED_SYNC_OFFSETS = (1036, 2210, 5026, 7100, 8275)
-EXPECTED_NGHAM_FRAMES = 2  # os outros três são beacons AX.25
+# Medido nesta fixture, com o Gardner. Congelado de propósito: se qualquer um
+# destes números mudar, alguma coisa no DSP mudou junto.
+NOMINAL_BITS = 9600   # 8 s a 1200 baud
+EXPECTED_SYNC_OFFSETS = (1034, 2208, 3848, 5021, 7097, 8272)
+EXPECTED_NGHAM_FRAMES = 3  # os outros três são beacons AX.25
+# O mesmo, com o M&M de antes: um quadro NGHam a menos (o de 3848).
+MM_SYNC_OFFSETS = (1036, 2210, 5026, 7100, 8275)
 
 
 def expand(data: bytes, lsb_first: bool = False) -> list[int]:
@@ -101,6 +111,16 @@ def recovered_bits() -> list[int]:
     Escopo de módulo: recuperar 8 s custa alguns segundos, e todos os testes
     abaixo olham o mesmo resultado.
     """
+    return _recover(Gardner(SAMPLE_RATE, BAUD))
+
+
+@pytest.fixture(scope="module")
+def mm_bits() -> list[int]:
+    """O mesmo, com o M&M que a estação usava antes."""
+    return _recover(MM(samp_rate=SAMPLE_RATE, baud=BAUD))
+
+
+def _recover(timing) -> list[int]:
     if not FIXTURE.exists():
         pytest.skip(f"fixture ausente: {FIXTURE}")
 
@@ -112,15 +132,14 @@ def recovered_bits() -> list[int]:
 
     audio = np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32768.0
 
-    # Em blocos, como o serviço faz — e é o mesmo objeto MM em todos eles, de
+    # Em blocos, como o serviço faz — e é o mesmo objeto em todos eles, de
     # modo que o estado atravessa as fronteiras. Reiniciá-lo a cada bloco
     # perderia a fase e o resultado deixaria de ser reproduzível.
-    mm = MM(samp_rate=SAMPLE_RATE, baud=BAUD)
     bits: list[int] = []
     chunk = SAMPLE_RATE * 2
 
     for start in range(0, len(audio), chunk):
-        bits.extend(int(b) for b in mm.decode_stream(audio[start : start + chunk]))
+        bits.extend(int(b) for b in timing.decode_stream(audio[start : start + chunk]))
 
     return bits
 
@@ -130,8 +149,12 @@ def recovered_bits() -> list[int]:
 
 def test_a_contagem_de_bits_bate_com_a_duracao(recovered_bits):
     """8 s a 1200 baud são 9600 bits. Um erro de relógio apareceria aqui antes
-    de aparecer em qualquer outro lugar."""
-    assert len(recovered_bits) == EXPECTED_BITS
+    de aparecer em qualquer outro lugar: 0,1% já são 10 bits.
+
+    O Gardner entrega 9595. No ruído entre as transmissões o laço anda ao
+    acaso, um pouco para cada lado (o M&M ficava parado); a cada rajada ele
+    trava de novo, e é isso que importa."""
+    assert abs(len(recovered_bits) - NOMINAL_BITS) <= 10
 
 
 def test_os_bits_nao_ficam_presos_num_valor(recovered_bits):
@@ -213,3 +236,15 @@ def test_os_pacotes_vem_em_pares_ngham_mais_ax25(recovered_bits):
     intervalos = [(b - a) / BAUD for a, b in zip(offsets, offsets[1:])]
 
     assert any(0.8 < intervalo < 1.2 for intervalo in intervalos)
+
+
+def test_o_gardner_acha_tudo_o_que_o_mm_achava_e_mais(recovered_bits, mm_bits):
+    """Contra sinal de verdade, a troca não pode perder nada: todo syncword do
+    M&M aparece no Gardner (a contagem de bits difere em poucos bits, por
+    isso a folga), e o quadro NGHam de 3848 só o Gardner acha."""
+    mm = find_all(mm_bits, expand(NGHAM_SYNC))
+    gardner = find_all(recovered_bits, expand(NGHAM_SYNC))
+
+    assert tuple(mm) == MM_SYNC_OFFSETS
+    assert all(any(abs(g - m) <= 8 for g in gardner) for m in mm)
+    assert len(gardner) == len(mm) + 1
