@@ -272,10 +272,17 @@ porque sem isso um comando ficava em `queued` para sempre. Só passagem
   `collect_packets.py` confere só 16 bytes e não pegava o erro. Ao vivo na
   bancada, conte as perdas pelos buracos no `bit_offset` do `raw_packets`, não
   por horário: a 1200 baud o `received_at` chega até ~5,5 s depois do quadro.
-- **Com o preâmbulo de 4 bytes, a tolerância a erro de sintonia é pequena:**
-  ~50 Hz a 1200 baud e ~300 Hz a 4800. O rastreador de desvio do demodulador
-  esquece quase tudo num silêncio de 0,5 s (o portão deixa passar ~75% do
-  ruído filtrado). Ver `docs/rx-datapath.md`.
+- **O rastreador de desvio do demodulador segura o desvio entre rajadas
+  (`hold`, branch `test/bancada-rf`).** O de antes (`gate`) o esquecia a cada
+  silêncio (o portão deixava passar ~75% do ruído filtrado), e com o
+  preâmbulo de 4 bytes do FS-2 a estação tolerava só ~50 Hz de erro de
+  sintonia a 1200 baud e ~300 Hz a 4800; com o `hold`, ~600 Hz e ~1 kHz. Ele
+  decide onde há sinal pela envoltória (constante no 2GFSK), não por nível,
+  e descarta o desvio depois de 60 s sem sinal. `GRS_DEMOD_DC_TRACKER=gate`
+  (`RX_DEMOD_DC_TRACKER` no `.env`) volta ao de antes sem rebuild. Ele
+  aprende com os dados também: um payload não embaralhado desloca a
+  estimativa, por isso a `bancada_demod.py` embaralha o payload como o
+  NGHam. Ver `docs/rx-datapath.md`.
 - **Rebuild depois de mexer num bloco de RF.** `docker compose --profile rx
   build <serviço>`. O `docker-compose.dev.yml` NÃO monta os três adotados
   (dois são C, e montar o Python esconderia o ref pinado), então uma edição

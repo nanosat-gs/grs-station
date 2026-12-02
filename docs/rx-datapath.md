@@ -345,7 +345,10 @@ do código antigo. O "depois" vale para as fases 0, 13, 25 e 37 amostras.
 A remoção de DC virou uma média exponencial contínua que só aprende com
 amostras de sinal (o ruído dos silêncios não a puxa para zero). Com o
 sincronismo já corrigido, contra a média da janela: igual até 300 Hz de
-desvio residual (60 de 60), melhor a 500 Hz (52 contra 37).
+desvio residual (60 de 60), melhor a 500 Hz (52 contra 37). O "só aprende
+com sinal" não se confirmou: o portão deixava passar ~75% do ruído, e com o
+preâmbulo de 4 bytes do FS-2 isso apareceu. Ver "Resolvido na bancada RF — o
+rastreador de desvio esquecia entre rajadas".
 
 A única falha que sobra sem ruído é a rajada que começa no instante exato em
 que o demodulador liga, antes de o sincronismo convergir. Acima de ~1 kHz de
@@ -416,12 +419,86 @@ Pacotes íntegros, `tools/bancada_demod.py`, SNR 20 dB:
 - O modo bancada do `grs-sdr-sim` passou a remodular com os 4 bytes do Si4463
   (era 32), para a bancada ver o preâmbulo do satélite.
 
-**Em aberto: o rastreador de desvio esquece no silêncio.** O portão dele
-(`DC_GATE`) deveria deixar o ruído de fora, mas o ruído sai estreito do
-passa-baixa e ~75% dele passa. Num silêncio de 0,5 s o rastreador perde
-quase todo o desvio aprendido e começa cada rajada com ~10% dele. Com 32
-bytes de preâmbulo dava tempo de reaprender antes do sync; com 4, não. Por
-isso a tolerância a erro de sintonia caiu (tabela em "Dois rádios", abaixo).
+### Resolvido na bancada RF — o rastreador de desvio esquecia entre rajadas
+
+Branch `test/bancada-rf` do `grs-demodulator`, como o Gardner. Task:
+`azure-devops/task-bancada-e1-rastreador-desvio.md`.
+
+O erro de sintonia que sobra depois da correção de Doppler vira um nível DC
+na saída do discriminador, e o DC faz errar os bits isolados do syncword. O
+rastreador de antes (`gate`) estimava esse DC por uma média ponderada pelo
+portão do discriminador (|f| < 3 desvios nominais). O ruído sai estreito do
+passa-baixa e ~75% dele passa no portão: num silêncio de 0,5 s o rastreador
+perdia quase todo o desvio e começava cada rajada com ~10% dele. Com 32
+bytes de preâmbulo dava tempo de reaprender antes do sync; com os 4 do FS-2,
+não. A 1200 baud a estação ficava íntegra só até ~50 Hz de erro.
+
+O rastreador novo (`hold`, `grs_demodulator/dc_tracker.py`):
+
+- **Presença de sinal pela envoltória**, e não por nível. O 2GFSK tem
+  envoltória constante; o ruído, de Rayleigh. var(|y|²)/média(|y|²)², numa
+  média de 2 símbolos, dá ≤ 0,035 no sinal limpo (mesmo a 600 Hz de desvio)
+  e ~0,8 no ruído; o limiar é 0,25, e o sinal é visto a partir de ~9 dB de
+  SNR na banda do passa-baixa. Um piso de ruído com limiar de potência não
+  serviria: o `grs-sdr-sim` (inclusive no Pi) dimensiona o ruído pela
+  potência do sinal em cada bloco de 8192 amostras, e o bloco em que a
+  rajada começa tem menos ruído que o silêncio.
+- **Corrida mínima de 6 símbolos.** O ruído ainda cai abaixo do limiar em
+  ~0,1% das amostras, mas por no máximo ~3 símbolos seguidos (medido em
+  60 s). Sem a corrida mínima, esses alarmes falsos renovavam o prazo da
+  memória e puxavam a estimativa (9% em 30 s de ruído).
+- **Média que só anda com sinal.** Numerador e denominador ficam parados no
+  silêncio, e a constante de tempo (0,2 s, no máximo 720 símbolos: 0,15 s a
+  4800 baud) é contada em tempo de sinal. Partindo do zero, a média é a das
+  amostras desde a partida: na primeira rajada, a do preâmbulo.
+- **Memória com prazo** (`GRS_DEMOD_DC_HOLD_S`, 60 s): depois disso sem
+  sinal, a estimativa é descartada e a próxima rajada parte do zero. Uma
+  passagem nova, ou outro satélite na cadeia, não herda o desvio.
+- Dividir o fluxo em janelas não muda um bit da saída (há teste).
+- `GRS_DEMOD_DC_TRACKER=gate` volta ao de antes, sem rebuild
+  (`RX_DEMOD_DC_TRACKER` no `.env`, para as duas cadeias).
+
+Medido na `tools/bancada_demod.py` (preâmbulo de 4 bytes, fase aleatória,
+payload embaralhado), padrão `hold` contra o `gate`:
+
+| Cenário | `gate` | `hold` |
+|---|---|---|
+| Tolerância, 1200 baud, SNR 20 e 10 dB | 95% a 100 Hz, nada a 200 | íntegro até 600 Hz, nada a 800 |
+| Tolerância, 4800 baud, SNR 20 e 10 dB | íntegro até 300 Hz, 86% a 400, nada a 500 | íntegro até 1000 Hz (o maior medido) |
+| 30 s entre rajadas (1200 a 300 Hz, 4800 a 400 Hz) | — | 19 de 19, nos dois SNRs |
+| Degrau de desvio (1200: +300 → −300 Hz; 4800: +400 → −400 Hz) | — | só a primeira rajada depois dele se perde |
+| Memória errada: +200 Hz, 70 s calado, −200 Hz (1200 baud) | 0 de 29 | 29 de 29 |
+| SNR −9 dB, 1200 baud, 0 / 100 Hz (203 rajadas) | 144 / 65 | 161 / 154 |
+| SNR −3 dB, 4800 baud, 0 / 100 Hz (193 rajadas) | 156 / 137 | 156 / 159 |
+
+Ao vivo na bancada RF (27/11/2026), com a portadora do simulador do Pi
+deslocada (+200 Hz VHF, +300 Hz UHF, `carrier_offset_hz` pelo painel) e
+beacon a 5 s: com o `hold`, 0 de 120 perdidos nas duas cadeias em 10 min;
+com o `gate`, a VHF perdeu os 59 quadros de 5 min, e a UHF, dentro dos
+300 Hz que ele tolerava, nenhum. Contado pelo `bit_offset`
+(`bancada-rf/testes/2026-11-27_rastreador_desvio/`).
+
+A 800 Hz, a 1200 baud (2,7 desvios nominais), o portão do discriminador
+corta metade das amostras do sinal e o `hold` também perde tudo; ali, como
+antes, quem corrige é a sintonia.
+
+Limites conhecidos:
+
+- **Payload não embaralhado desloca a estimativa.** A média do discriminador
+  é o desvio MAIS o desequilíbrio dos bits. O NGHam do FS-2 embaralha
+  (CCSDS) e os bits chegam equilibrados; o `00 01 ... 3F` cru, com 37,5% de
+  uns, desloca −0,21 do desvio nominal, e a primeira rajada depois de uma
+  partida do zero se perde (38 de 39 a 1200 baud e 63 de 64 a 4800, contra todas com o `gate`). Por isso a `bancada_demod.py`
+  passou a embaralhar o payload (`--payload raw` reproduz o de antes), e o
+  teste do Gardner com o preâmbulo do FS-2 passou a usar bytes aleatórios.
+  Um satélite sem embaralhamento pediria a média só do preâmbulo (a
+  abordagem 2 da task), que não depende dos dados.
+- **Com SNR muito baixo e desvio exatamente zero**, o `gate` acerta por
+  acaso: a estimativa dele fica perto de zero porque aprende com o ruído. A
+  4800 baud e −6 dB (onde as duas cadeias já perdem ~88%), o `hold` fica com 21 de 193 rajadas e o `gate` com 25.
+  Com qualquer desvio, o `hold` ganha.
+- Uma portadora pura dentro da banda (espúrio de DC do RTL-SDR, por exemplo)
+  tem envoltória constante e é tomada por sinal, como já era pelo portão.
 
 ## A armadilha de taxa de amostragem
 
@@ -529,17 +606,19 @@ Como funciona:
 
 Tolerância a erro de sintonia, medida na bancada (`tools/bancada_demod.py
 --baud --residual`), 40 s de rajadas. Com o sinal do FS-2 (preâmbulo de 4
-bytes, fase aleatória) e o Gardner:
+bytes, fase aleatória, payload embaralhado), o Gardner e o rastreador de
+desvio `hold`:
 
 | Taxa | SNR 20 dB | SNR 10 dB |
 |---|---|---|
-| 1200 baud (beacon) | íntegro até 50 Hz, 82% a 100, nada a 200 | íntegro até 50 Hz, 51% a 100 |
-| 4800 baud (dados) | íntegro até 300 Hz, 72% a 400, nada a 600 | íntegro até 200 Hz, 97% a 300 |
+| 1200 baud (beacon) | íntegro até 600 Hz, nada a 800 | íntegro até 600 Hz, nada a 800 |
+| 4800 baud (dados) | íntegro até 1000 Hz (o maior medido) | íntegro até 1000 Hz |
 
-Medido antes, com preâmbulo de 32 bytes e rajadas na mesma fase: 1200 baud
-íntegro até 300 Hz e 4800 até 400. A diferença é o rastreador de desvio
-(ver "Resolvido na bancada RF — o M&M era cego no preâmbulo"); o M&M, nas
-condições do FS-2, é pior ainda (46% a 50 Hz em 1200 baud).
+Com o rastreador de antes (`gate`), que esquecia o desvio entre rajadas, eram
+~50 Hz a 1200 baud e 300 Hz a 4800; com preâmbulo de 32 bytes, 300 e 400 Hz.
+Ver "Resolvido na bancada RF — o rastreador de desvio esquecia entre
+rajadas". O M&M, nas condições do FS-2, é pior ainda (46% a 50 Hz em 1200
+baud, com o `gate`).
 
 O pior dente de serra, numa passagem a pino, é de ~59 Hz/s em VHF e ~176
 Hz/s em UHF; com o Doppler calculado para o meio do intervalo de 1 s, ±29 e

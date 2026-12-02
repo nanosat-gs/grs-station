@@ -445,12 +445,17 @@ services:
       # 1200: o beacon do FS-2 em 145,9 MHz (radio_1_config.h do TTC 2.0:
       # Rsymb 1200, Fdev 300 Hz). 4800 é o do enlace de dados em UHF, na
       # cadeia -uhf. Com o preâmbulo de 4 bytes do FS-2, o erro de sintonia
-      # tolerado é ~50 Hz (docs/rx-datapath.md).
+      # tolerado é ~600 Hz com o rastreador `hold` (~50 Hz com o `gate`;
+      # docs/rx-datapath.md).
       GRS_DEMOD_BAUD: ${RX_BAUD:-1200}
       GRS_DEMOD_BT: ${RX_BT:-0.5}
       # gardner (padrão) ou mm, o anterior, cego no preâmbulo: trocar sem
       # rebuild, para comparar ao vivo. Vale para as duas cadeias.
       GRS_DEMOD_TIMING: ${RX_DEMOD_TIMING:-gardner}
+      # Rastreador do desvio residual: hold (padrão), que segura o desvio no
+      # silêncio entre rajadas, ou gate, o anterior, que o esquecia. Idem:
+      # sem rebuild, as duas cadeias.
+      GRS_DEMOD_DC_TRACKER: ${RX_DEMOD_DC_TRACKER:-hold}
     # Sem depends_on do grs-iq-rx: no profile rxsim ele não existe, e o
     # demodulador apenas reconecta até o publicador aparecer.
     restart: "no"
@@ -903,6 +908,7 @@ services:
       GRS_DEMOD_BAUD: ${RX_UHF_BAUD:-4800}
       GRS_DEMOD_BT: ${RX_BT:-0.5}
       GRS_DEMOD_TIMING: ${RX_DEMOD_TIMING:-gardner}
+      GRS_DEMOD_DC_TRACKER: ${RX_DEMOD_DC_TRACKER:-hold}
     restart: "no"
     networks:
       spacelab-network:
